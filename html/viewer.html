@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+                <html lang="ru">
+                <head>
+                  <meta charset="UTF-8" />
+                  <title>WebRTC Receiver с TURN</title>
+                </head>
+                <body>
+                  <h2>WebRTC Receiver с TURN</h2>
+                  <video id="video" autoplay playsinline controls></video>
+                  <pre id="log"></pre>
+
+                  <script>
+                    const logElem = document.getElementById('log');
+                    function log(msg) {
+                      console.log(msg);
+                      logElem.textContent += msg + '\n';
+                    }
+
+                    // Вставь сюда offer SDP от sender-а
+                    const offer = {
+  "sdp": "v=0\r\no=rtc 800040474 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE video\r\na=group:LS video\r\na=msid-semantic:WMS *\r\na=ice-options:ice2,trickle\r\na=fingerprint:sha-256 72:DA:F7:59:CF:3A:B1:9B:DA:A4:F3:EF:40:88:0B:CB:CB:70:BB:F8:1A:CF:58:05:70:A3:CB:A4:D6:3D:D3:84\r\nm=video 41319 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 10.202.39.119\r\na=mid:video\r\na=sendonly\r\na=ssrc:42 cname:video-send\r\na=rtcp-mux\r\na=rtpmap:96 H264/90000\r\na=rtcp-fb:96 nack\r\na=rtcp-fb:96 nack pli\r\na=rtcp-fb:96 goog-remb\r\na=fmtp:96 profile-level-id=42e01f;packetization-mode=1;level-asymmetry-allowed=1\r\na=setup:actpass\r\na=ice-ufrag:mkNS\r\na=ice-pwd:IQkkaIeuTckhaVGsBKKNrC\r\na=candidate:1 1 UDP 2122317823 10.202.39.119 41319 typ host\r\na=candidate:2 1 UDP 2122317567 172.29.167.53 41319 typ host\r\na=candidate:3 1 UDP 1686109695 185.128.157.197 41319 typ srflx raddr 0.0.0.0 rport 0\r\na=candidate:4 1 UDP 8387839 143.244.178.238 62949 typ relay raddr 0.0.0.0 rport 0\r\na=end-of-candidates\r\n",
+  "type": "offer"
+};
+
+                    // ICE servers с TURN
+                    const iceServers = [
+                      {
+                        urls: [
+                          "turn:143.244.178.238:3478?transport=udp",
+                          "turn:143.244.178.238:3478?transport=tcp"
+                        ],
+                        username: "andrew",
+                        credential: "andrew27042002"
+                      }
+                    ];
+
+                    const pc = new RTCPeerConnection({ iceServers });
+
+                    const video = document.getElementById('video');
+
+                    pc.ontrack = (event) => {
+                      if (video.srcObject !== event.streams[0]) {
+                        video.srcObject = event.streams[0];
+                        log('Получен поток и установлен на видео.');
+                      }
+                    };
+
+                    pc.onicecandidate = (event) => {
+                      if (event.candidate) {
+                        log('Найден ICE кандидат: ' + event.candidate.candidate);
+                      } else {
+                        // ICE кандидаты закончились
+                        log('ICE кандидаты собраны. Вот SDP для ответа:');
+                        log(JSON.stringify(pc.localDescription));
+                        // Тут можно скопировать ответ и передать sender-у
+                      }
+                    };
+
+                    async function start() {
+                      try {
+                        log('Устанавливаем remoteDescription (offer)...');
+                        await pc.setRemoteDescription(offer);
+
+                        log('Создаём answer...');
+                        const answer = await pc.createAnswer();
+
+                        log('Устанавливаем localDescription (answer)...');
+                        await pc.setLocalDescription(answer);
+                      } catch (e) {
+                        log('Ошибка: ' + e);
+                      }
+                    }
+
+                    start();
+                  </script>
+                </body>
+                </html>
+                

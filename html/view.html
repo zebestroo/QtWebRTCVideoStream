@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <link href="https://fonts.googleapis.com/css2?family=Fira+Code&display=swap" rel="stylesheet">
+    <style>
+        html, body {
+            width: 1280px;   /* желаемая ширина */
+            height: 1000px;  /* желаемая высота */
+            margin: 0;
+            padding: 0;
+            overflow: hidden; /* убрать скроллы */
+            background: #333333; /* важно: чтобы фон контейнера был виден */
+        }
+    </style>
+    <meta charset="UTF-8" />
+    <title>WebRTC Receiver с TURN и WebSocket signaling</title>
+</head>
+<body>
+  <video id="video" style="height: 720px;" autoplay playsinline controls></video>
+  <pre id="log" style="font-family: 'Fira Code', monospace; font-size: 16px; color: white; padding-left:10%; padding-right:10%; height:100px; width:80%; overflow-y:auto; font-style: italic;"></pre>
+
+  <script>
+    const SIGNALING_SERVER = "ws://143.244.178.238:8765";
+    const video = document.getElementById('video');
+    const logElem = document.getElementById('log');
+
+    function log(msg) {
+      console.log(msg);
+      logElem.textContent += msg + '\n';
+    }
+
+    const iceServers = [
+      {
+        urls: [
+          "turn:143.244.178.238:3478?transport=udp",
+          "turn:143.244.178.238:3478?transport=tcp"
+        ],
+        username: "andrew",
+        credential: "andrew27042002"
+      }
+    ];
+
+    let pc = null;
+    let ws = null;
+
+    function sendAnswer() {
+      if (pc.localDescription) {
+        const fullSDP = JSON.stringify(pc.localDescription);
+        ws.send(fullSDP);
+        log("Sent full SDP answer with ICE candidates");
+      } else {
+        log("Error: local description not yet set");
+      }
+    }
+
+    function createPeerConnection() {
+      pc = new RTCPeerConnection({ iceServers });
+
+      pc.ontrack = event => {
+        if (video.srcObject !== event.streams[0]) {
+          video.srcObject = event.streams[0];
+          log("The stream was received and set up on video");
+        }
+      };
+
+      pc.onicecandidate = event => {
+        if (event.candidate) {
+          log("ICE candidate found: " + event.candidate.candidate);
+        } else {
+          log("ICE collection completed");
+          sendAnswer();
+        }
+      };
+    }
+
+    function handleOffer(offer) {
+      if (!pc) {
+        createPeerConnection();
+      }
+      pc.setRemoteDescription(new RTCSessionDescription(offer))
+        .then(() => pc.createAnswer())
+        .then(answer => pc.setLocalDescription(answer))
+        .catch(e => log("Error during installation of offer/createAnswer: " + e));
+    }
+
+    function handleCandidate(candidate) {
+      if (!pc) {
+        log("PeerConnection has not yet been created to add a candidate");
+        return;
+      }
+      pc.addIceCandidate(new RTCIceCandidate(candidate))
+        .then(() => log("ICE candidate added"))
+        .catch(e => log("Error adding candidate ICE: " + e));
+    }
+
+    function connectWebSocket() {
+      ws = new WebSocket(SIGNALING_SERVER);
+
+      ws.onopen = () => {
+        log("WebSocket connected to signaling server");
+      };
+
+      ws.onerror = err => {
+        log("WebSocket error: " + err);
+      };
+
+      ws.onmessage = async (message) => {
+        log("Message received from server: " + message.data);
+        let data;
+        try {
+          data = JSON.parse(message.data);
+        } catch (e) {
+          log("JSON parsing error: " + e);
+          return;
+        }
+
+        if (data.type === "offer") {
+          log("Received SDP offer");
+          handleOffer(data);
+        } else if (data.type === "candidate") {
+          handleCandidate(data.candidate ? data.candidate : data);
+        } else {
+          log("Unknown message type: " + data.type);
+        }
+      };
+
+      ws.onclose = () => {
+        log("WebSocket connection closed");
+      };
+    }
+
+    connectWebSocket();
+  </script>
+</body>
+</html>
+
