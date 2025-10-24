@@ -4,12 +4,12 @@
     <link href="https://fonts.googleapis.com/css2?family=Fira+Code&display=swap" rel="stylesheet">
     <style>
         html, body {
-            width: 1280px;   /* желаемая ширина */
-            height: 1000px;  /* желаемая высота */
+            width: 1280px;
+            height: 900px;
             margin: 0;
             padding: 0;
-            overflow: hidden; /* убрать скроллы */
-            background: #333333; /* важно: чтобы фон контейнера был виден */
+            overflow: hidden;
+            background: #333333;
         }
     </style>
     <meta charset="UTF-8" />
@@ -17,7 +17,7 @@
 </head>
 <body>
   <video id="video" style="height: 720px;" autoplay playsinline controls></video>
-  <pre id="log" style="font-family: 'Fira Code', monospace; font-size: 16px; color: white; padding-left:10%; padding-right:10%; height:100px; width:80%; overflow-y:auto; font-style: italic;"></pre>
+  <pre id="log" style="font-family: 'Fira Code', monospace; font-size: 16px; color: white; padding-left:5%; padding-right:5%; height:160px; width:90%; overflow-y:auto; font-style: italic; white-space: pre-wrap; word-wrap: break-word;"></pre>
 
   <script>
     const SIGNALING_SERVER = "ws://143.244.178.238:8765";
@@ -27,6 +27,7 @@
     function log(msg) {
       console.log(msg);
       logElem.textContent += msg + '\n';
+      logElem.scrollTop = logElem.scrollHeight; // Автоскролл вниз
     }
 
     const iceServers = [
@@ -42,34 +43,92 @@
 
     let pc = null;
     let ws = null;
+    let dataChannel = null;
+
+    // Таблица масок для 8 клавиш
+    const KEY_MASKS = {
+      "KeyW": 0x20,
+      "KeyA": 0x80,
+      "KeyS": 0x40,
+      "KeyD": 0x10,
+      "ArrowUp": 0x02,
+      "ArrowLeft": 0x08,
+      "ArrowDown": 0x04,
+      "ArrowRight": 0x01
+    };
+
+    let keyByte = 0;
+
+    document.addEventListener("keydown", (e) => {
+      if (KEY_MASKS[e.code] !== undefined) {
+        keyByte |= KEY_MASKS[e.code];
+      }
+    });
+
+    document.addEventListener("keyup", (e) => {
+      if (KEY_MASKS[e.code] !== undefined) {
+        keyByte &= ~KEY_MASKS[e.code]; // Сбросить бит
+      }
+    });
+
+    // Отправка байта по dataChannel с логами
+    function sendKeyByte() {
+      if (dataChannel && dataChannel.readyState === "open") {
+        try {
+          if (keyByte) {
+              dataChannel.send(Uint8Array.of(keyByte));
+              log(`Отправлен байт: ${keyByte.toString(2).padStart(8, "0")} (0x${keyByte.toString(16).padStart(2, "0")})`);
+          }
+        } catch (e) {
+          log("Ошибка отправки по DataChannel: " + e);
+        }
+      }
+    }
+
+    // Интервал для отправки байта
+    // setInterval(sendKeyByte, 100);
+    setInterval(sendKeyByte, 100);
 
     function sendAnswer() {
       if (pc.localDescription) {
         const fullSDP = JSON.stringify(pc.localDescription);
         ws.send(fullSDP);
-        log("Sent full SDP answer with ICE candidates");
+        log("Отправлен полный SDP answer с ICE кандидатами");
       } else {
-        log("Error: local description not yet set");
+        log("Ошибка: локальное описание не установлено");
       }
     }
 
     function createPeerConnection() {
+      log("Создаём RTCPeerConnection...");
       pc = new RTCPeerConnection({ iceServers });
 
       pc.ontrack = event => {
         if (video.srcObject !== event.streams[0]) {
           video.srcObject = event.streams[0];
-          log("The stream was received and set up on video");
+          log("Поток получен и установлен в video элемент");
         }
       };
 
       pc.onicecandidate = event => {
         if (event.candidate) {
-          log("ICE candidate found: " + event.candidate.candidate);
+          log("Найден ICE кандидат: " + event.candidate.candidate);
         } else {
-          log("ICE collection completed");
+          log("Сбор ICE кандидатов завершён");
           sendAnswer();
         }
+      };
+
+      pc.ondatachannel = event => {
+        log("Получен DataChannel от инициатора: " + event.channel.label);
+        dataChannel = event.channel;
+
+        dataChannel.onopen = () => log("DataChannel открыт");
+        dataChannel.onclose = () => log("DataChannel закрыт");
+        dataChannel.onerror = e => log("Ошибка DataChannel: " + e);
+        dataChannel.onmessage = e => {
+          log("Сообщение от удалённого пира: " + e.data);
+        };
       };
     }
 
@@ -77,55 +136,63 @@
       if (!pc) {
         createPeerConnection();
       }
+      log("Устанавливаем remoteDescription (offer)...");
       pc.setRemoteDescription(new RTCSessionDescription(offer))
-        .then(() => pc.createAnswer())
-        .then(answer => pc.setLocalDescription(answer))
-        .catch(e => log("Error during installation of offer/createAnswer: " + e));
+        .then(() => {
+          log("Создаём answer...");
+          return pc.createAnswer();
+        })
+        .then(answer => {
+          log("Устанавливаем localDescription (answer)...");
+          return pc.setLocalDescription(answer);
+        })
+        .catch(e => log("Ошибка при обработке offer/createAnswer: " + e));
     }
 
     function handleCandidate(candidate) {
       if (!pc) {
-        log("PeerConnection has not yet been created to add a candidate");
+        log("PeerConnection не создан, не могу добавить ICE candidate");
         return;
       }
       pc.addIceCandidate(new RTCIceCandidate(candidate))
-        .then(() => log("ICE candidate added"))
-        .catch(e => log("Error adding candidate ICE: " + e));
+        .then(() => log("ICE кандидат добавлен"))
+        .catch(e => log("Ошибка добавления ICE кандидата: " + e));
     }
 
     function connectWebSocket() {
+      log("Подключаемся к signaling-серверу...");
       ws = new WebSocket(SIGNALING_SERVER);
 
       ws.onopen = () => {
-        log("WebSocket connected to signaling server");
+        log("WebSocket подключён к signaling-серверу");
       };
 
       ws.onerror = err => {
-        log("WebSocket error: " + err);
+        log("WebSocket ошибка: " + err);
       };
 
       ws.onmessage = async (message) => {
-        log("Message received from server: " + message.data);
+        log("Сообщение от сервера: " + message.data);
         let data;
         try {
           data = JSON.parse(message.data);
         } catch (e) {
-          log("JSON parsing error: " + e);
+          log("Ошибка парсинга JSON: " + e);
           return;
         }
 
         if (data.type === "offer") {
-          log("Received SDP offer");
+          log("Получен SDP offer");
           handleOffer(data);
         } else if (data.type === "candidate") {
           handleCandidate(data.candidate ? data.candidate : data);
         } else {
-          log("Unknown message type: " + data.type);
+          log("Неизвестный тип сообщения: " + data.type);
         }
       };
 
       ws.onclose = () => {
-        log("WebSocket connection closed");
+        log("WebSocket соединение закрыто");
       };
     }
 
